@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "同幕 B 站同步",
+  "version": "0.1.0",
+  "description": "让同幕房间控制嵌入的 B 站视频进度、播放状态和倍速。",
+  "content_scripts": [
+    {
+      "matches": ["https://player.bilibili.com/player.html*"],
+      "all_frames": true,
+      "js": ["bridge.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#100f15">
+  <title>同幕 · 朋友放映室</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-content">
+      <a class="brand" href="/" aria-label="同幕首页">
+        <span class="brand-logo" data-icon="logo"></span>
+        <span>同幕</span>
+      </a>
+      <div class="header-actions">
+        <span class="connection" id="connection"><i></i>放映室</span>
+        <button class="button primary" id="invite"><span data-icon="plus"></span><span id="invite-label">创建房间</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <div class="room-heading">
+      <div>
+        <h1 id="room-name">朋友放映室</h1>
+        <div class="room-info" id="room-info">邀请朋友，一起看个人影片或 B 站视频</div>
+      </div>
+      <div class="mode-switch" aria-label="片源">
+        <button class="mode active" id="mode-film" aria-pressed="true"><span data-icon="film"></span>个人影片</button>
+        <button class="mode" id="mode-bili" aria-pressed="false"><span data-icon="tv"></span>B 站点播</button>
+      </div>
+    </div>
+
+    <div class="layout">
+      <div class="main-column">
+        <section class="player card" aria-label="播放器">
+          <div class="screen" id="screen">
+            <div class="screen-empty" id="screen-empty">
+              <span class="screen-icon" id="screen-icon" data-icon="play"></span>
+              <h2 id="screen-title">放映还没开始</h2>
+              <p id="screen-caption">开个房间，选一部影片，和朋友接着看。</p>
+              <div class="empty-actions">
+                <button class="button primary" id="screen-main"><span data-icon="plus"></span><span>创建放映室</span></button>
+                <button class="button quiet" id="screen-alt">加入房间</button>
+              </div>
+            </div>
+            <video id="video" playsinline preload="metadata" disablepictureinpicture hidden></video>
+            <div id="bili-frame" hidden></div>
+            <div id="bullets" class="bullets" aria-hidden="true"></div>
+            <button id="catch-up" class="button primary catch-up" hidden><span data-icon="play"></span><span id="catch-up-label">同步播放</span></button>
+          </div>
+          <div class="controls">
+            <button class="icon-button play-button" id="toggle-play" title="播放" aria-label="播放" disabled><span data-icon="play"></span></button>
+            <div class="clock" id="time-label">0:00 <span>/</span> 0:00</div>
+            <input class="timeline" id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="影片进度" disabled>
+            <div class="control-end">
+              <button class="icon-button" id="volume" title="静音" aria-label="静音" disabled><span data-icon="volume"></span></button>
+              <select id="rate" class="rate" aria-label="播放倍速" disabled>
+                <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option>
+                <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+              </select>
+              <button class="icon-button bullet-toggle" id="bullet-toggle" title="隐藏弹幕" aria-label="隐藏弹幕" aria-pressed="true"><span data-icon="danmaku"></span></button>
+              <button class="icon-button" id="fullscreen" title="全屏" aria-label="全屏"><span data-icon="expand"></span></button>
+            </div>
+          </div>
+        </section>
+
+        <div class="media-status" id="media-status" hidden></div>
+
+        <section class="library card" aria-label="影片和点播队列">
+          <div class="section-heading">
+            <div class="section-name"><span id="library-icon" data-icon="film"></span><h2 id="library-title">个人影片</h2><span class="count" id="library-count">0</span></div>
+            <div class="section-actions">
+              <button class="button subtle compact" id="add-media" hidden><span id="add-media-icon" data-icon="upload"></span><span id="add-media-label">上传影片</span></button>
+              <input id="upload-input" type="file" accept="video/mp4,video/webm,.mp4,.webm" hidden>
+              <input id="local-input" type="file" accept="video/mp4,video/webm,.mp4,.webm" hidden>
+            </div>
+          </div>
+          <form id="queue-form" class="queue-form" hidden>
+            <input id="queue-url" type="text" placeholder="粘贴 B 站视频链接…" aria-label="B 站视频链接" maxlength="1200" required>
+            <button class="button primary compact" type="submit"><span data-icon="plus"></span>加入队列</button>
+          </form>
+          <div id="upload-state" class="upload-state" hidden>
+            <div><span id="upload-label">正在上传</span><button id="cancel-upload" class="link-button">取消</button></div>
+            <progress id="upload-progress" max="100" value="0"></progress>
+          </div>
+          <div id="library-body" class="library-body">
+            <div class="library-empty"><span data-icon="folder"></span><span>上传的影片会显示在这里</span></div>
+          </div>
+        </section>
+      </div>
+
+      <aside class="sidebar card" aria-label="聊天和成员">
+        <div class="side-tabs">
+          <button class="side-tab active" id="chat-tab" aria-pressed="true"><span data-icon="chat"></span>聊天室</button>
+          <button class="side-tab" id="members-tab" aria-pressed="false"><span data-icon="users"></span>成员 <span class="count" id="member-count">0</span></button>
+        </div>
+        <div class="chat-panel" id="chat-panel">
+          <div class="messages" id="messages" role="log" aria-label="房间消息">
+            <div class="chat-empty"><span data-icon="chat"></span><strong>聊天室很安静</strong><p>说点什么，或给影片发条弹幕。</p></div>
+          </div>
+          <form id="chat-form" class="chat-form">
+            <div class="composer-tabs" aria-label="消息类型">
+              <button class="composer active" id="chat-kind" type="button" aria-pressed="true">聊天</button>
+              <button class="composer" id="bullet-kind" type="button" aria-pressed="false"><span data-icon="danmaku"></span>弹幕</button>
+            </div>
+            <div class="chat-input-row">
+              <input id="chat-input" type="text" autocomplete="off" maxlength="300" placeholder="进房后发送消息" aria-label="消息" disabled required>
+              <button class="button primary send-button" id="send" title="发送" aria-label="发送" disabled><span data-icon="send"></span></button>
+            </div>
+          </form>
+        </div>
+        <div class="members-panel" id="members-panel" hidden></div>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="room-dialog" class="dialog">
+    <form id="room-form">
+      <div class="dialog-heading">
+        <h2 id="dialog-title">创建放映室</h2>
+        <button type="button" class="icon-button" id="close-dialog" aria-label="关闭"><span data-icon="close"></span></button>
+      </div>
+      <label id="room-title-label">房间名称<input name="title" autocomplete="off" maxlength="32" placeholder="朋友放映室"></label>
+      <label id="invite-url-label" hidden>邀请链接<input name="invite" type="text" autocomplete="off" placeholder="粘贴朋友发来的邀请链接"></label>
+      <label id="nickname-label">你的昵称<input name="name" autocomplete="nickname" maxlength="18" required placeholder="朋友怎么称呼你？"></label>
+      <p class="form-error" id="dialog-error" role="alert" hidden></p>
+      <button type="submit" class="button primary dialog-submit" id="dialog-submit">创建并进入</button>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
