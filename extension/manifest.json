@@ -1,9 +1,14 @@
 {
   "manifest_version": 3,
   "name": "同幕 B 站同步",
-  "version": "0.1.0",
-  "description": "让同幕房间控制嵌入的 B 站视频进度、播放状态和倍速。",
+  "version": "0.2.0",
+  "description": "从同幕房间进入 B 站视频页，同步播放，用浮窗点播、聊天、看在线成员。兼容内嵌播放。",
   "content_scripts": [
+    {
+      "matches": ["https://www.bilibili.com/video/*"],
+      "js": ["panel.js", "native.js"],
+      "run_at": "document_start"
+    },
     {
       "matches": ["https://player.bilibili.com/player.html*"],
       "all_frames": true,

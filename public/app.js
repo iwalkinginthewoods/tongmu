@@ -107,6 +107,7 @@ async function action(type, fields = {}) {
     return true;
   } catch (error) {
     toast(error.message || '请求未完成，请重试。');
+    state.native?.port?.postMessage({ type: 'error', text: error.message || '提交失败' });
     return false;
   }
 }
@@ -141,20 +142,46 @@ function openRoom(payload) {
 }
 
 function connect() {
-  const stream = new EventSource(base() + '/events');
+  if (state.stream) return;
+  const stream = state.stream = new EventSource(base() + '/events?presence=1');
+  stream.addEventListener('pulse', event => {
+    if (state.stream !== stream) return;
+    state.lease = event.data;
+    post(base() + '/presence', { lease: event.data }).catch(() => {});
+  });
   stream.addEventListener('open', () => {
     state.connection = true;
     renderStatus();
+    sendNativeState();
     calibrateClock();
   });
   stream.addEventListener('room', event => receive(JSON.parse(event.data)));
   stream.addEventListener('error', () => {
     state.connection = false;
     renderStatus();
+    sendNativeState();
   });
 }
 
+function disconnect() {
+  state.stream?.close();
+  state.stream = null;
+  if (state.lease) {
+    const data = new Blob([JSON.stringify({ lease: state.lease, leave: true })], { type: 'application/json' });
+    navigator.sendBeacon(base() + '/presence', data);
+    state.lease = null;
+  }
+  state.connection = false;
+  stopNative(false);
+}
+window.addEventListener('pagehide', disconnect);
+window.addEventListener('pageshow', event => {
+  if (event.persisted && state.room) connect();
+});
+$('leave').onclick = () => { disconnect(); location.assign('/'); };
+
 function receive(room) {
+  if (room.version !== state.room?.version || room.controller !== state.me) state.previewSeeking = false;
   state.room = room;
   render();
   syncMedia();
@@ -239,6 +266,7 @@ function renderStatus() {
   $('connection').lastChild.textContent = room ? (state.connection ? '实时连接' : '正在连接…') : '放映室';
   icon($('invite').firstElementChild, room ? 'link' : 'plus');
   $('invite-label').textContent = room ? '邀请朋友' : '创建房间';
+  $('leave').hidden = !room;
   $('room-name').textContent = room?.title || '朋友放映室';
   if (room) {
     document.title = room.title + ' · 同幕';
@@ -363,18 +391,18 @@ function avatar(name, id) {
 }
 
 function renderPeople() {
-  const members = state.room?.members || [];
-  $('member-count').textContent = String(members.filter(member => member.online).length);
+  const members = state.room?.members.filter(member => member.online) || [];
+  $('member-count').textContent = String(members.length);
   const key = JSON.stringify([members, state.room?.controller, state.me]);
   if (state.memberKey === key) return;
   state.memberKey = key;
   $('members-panel').replaceChildren(...members.map(member => {
-    const line = node('div', 'member' + (member.online ? ' online' : ''));
+    const line = node('div', 'member online');
     line.append(avatar(member.name, member.id), node('span', 'name', member.name + (member.id === state.me ? '（你）' : '')));
     if (member.id === state.room.host) line.append(node('span', 'badge', '房主'));
     if (member.id === state.room.controller && mode() === 'bili') line.append(node('span', 'badge', '控播'));
     const dot = node('span', 'online-dot');
-    dot.title = member.online ? '在线' : '离线';
+    dot.title = '在线';
     line.append(dot);
     return line;
   }));
@@ -552,10 +580,97 @@ function resetPlayer() {
   state.statusNote = '';
 }
 
+// The room tab retains its same-origin session. Only the paired player gets a
+// display snapshot, never the room URL, session credentials or personal files.
+function openNative() {
+  if (state.native && !state.native.win.closed) return state.native.win.focus();
+  const win = window.open('about:blank', '_blank');
+  if (!win) return toast('请允许同幕打开新标签页，再试一次。');
+  state.native = { win };
+  navigateNative(active());
+}
+
+function navigateNative(item) {
+  const peer = state.native;
+  // Repeated requests for the same BV/P only need a new room clock.
+  if (peer.port && peer.url === item.url) {
+    peer.item = item.id;
+    return;
+  }
+  clearTimeout(peer.timeout);
+  peer.port?.postMessage({ type: 'stop' });
+  peer.port?.close();
+  peer.port = null;
+  peer.item = item.id;
+  peer.url = item.url;
+  peer.nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
+  const url = new URL(item.url);
+  url.pathname = '/video/' + item.key + '/';
+  url.hash = 'tongmu=' + peer.nonce;
+  peer.win.location.replace(url.href);
+  peer.timeout = setTimeout(() => {
+    if (peer !== state.native || peer.port) return;
+    stopNative();
+    toast('未连接浮窗。请安装或更新同幕扩展，再点「去 B 站同步看」。');
+  }, 15000);
+}
+
+function stopNative(restore = true) {
+  const peer = state.native;
+  if (!peer) return;
+  state.native = null;
+  clearTimeout(peer.timeout);
+  peer.port?.postMessage({ type: 'stop' });
+  peer.port?.close();
+  if (restore) { render(); syncMedia(); }
+}
+
+function sendNativeState() {
+  const room = state.room;
+  const peer = state.native;
+  if (!peer?.port || room.mode !== 'bili') return;
+  const entry = item => item && ({ id: item.id, title: item.title, owner: item.owner, play: item.play });
+  peer.port.postMessage({
+    type: 'room', me: state.me, offset: state.offset, connected: state.connection,
+    title: room.title, controller: room.controller, host: room.host, version: room.version,
+    members: room.members.map(({ id, name, online }) => ({ id, name, online })),
+    current: entry(room.current), queue: room.queue.map(entry), messages: room.messages,
+  });
+}
+
+window.addEventListener('message', event => {
+  const peer = state.native;
+  if (!peer || peer.port || event.origin !== 'https://www.bilibili.com' || event.source !== peer.win ||
+      event.data?.type !== 'tongmu-player' || event.data.nonce !== peer.nonce || event.ports.length !== 1) return;
+  clearTimeout(peer.timeout);
+  peer.port?.close();
+  const port = peer.port = event.ports[0];
+  peer.connected = true;
+  port.onmessage = ({ data }) => {
+    if (peer !== state.native || port !== peer.port || !data) return;
+    if (data.type === 'detach') return stopNative();
+    if (data.type === 'leave') return $('leave').click();
+    if (data.type === 'ping') return port.postMessage({ type: 'pong', offset: state.offset });
+    if (data.version !== state.room.version || mode() !== 'bili') return;
+    if (data.type === 'chat') action('chat', { text: data.text, bullet: data.bullet });
+    if (data.type === 'queue') action('queue', { url: data.url });
+    if (data.type === 'remove') action('remove', { id: data.id });
+    if (data.type === 'skip') action('skip');
+    if (!active() || !isController()) return;
+    if (data.type === 'duration') reportDuration(data.value);
+    if (data.type === 'playback') playback(data.op, data.value);
+  };
+  render();
+  syncMedia();
+});
+
 function syncMedia() {
   const item = active();
+  if (state.native && (mode() !== 'bili' || state.native.win.closed)) stopNative(false);
+  if (state.native && item && state.native.item !== item.id) navigateNative(item);
+  const native = state.native?.connected;
   const usingLocal = item && state.local?.id === item.id && mode() === 'film';
-  const next = item ? mode() + ':' + item.id + ':' + (usingLocal ? state.local.url : '') : '';
+  const next = item ? mode() + ':' + item.id + ':' + (native ? 'native' : usingLocal ? state.local.url : '') : '';
   if (next !== state.mediaKey) {
     state.mediaKey = next;
     if (state.currentId !== item?.id) {
@@ -570,9 +685,11 @@ function syncMedia() {
       video.muted = state.muted;
       video.src = usingLocal ? state.local.url : base() + '/media/' + item.id;
     }
-    if (item && mode() === 'bili') createFrame(item);
+    if (item && mode() === 'bili' && !native) createFrame(item);
   }
-  if (item && mode() === 'bili' && !state.bridgeStatus) {
+  $('native-cover').hidden = !(native && item);
+  if (native) sendNativeState();
+  else if (item && mode() === 'bili' && !state.bridgeStatus) {
     const fallback = item.play.playing + ':' + item.play.position;
     if (fallback !== state.fallbackKey) navigateFrame(item);
   }
@@ -651,21 +768,24 @@ function refreshControls() {
   const position = roomTime(item);
   const seek = $('seek');
   $('toggle-play').disabled = !item || !isController();
-  $('volume').disabled = !item;
-  $('rate').disabled = !item || !isController() || (mode() === 'bili' && !state.bridgeStatus);
+  $('volume').disabled = !item || Boolean(state.native?.connected);
+  $('fullscreen').disabled = Boolean(state.native?.connected);
+  $('rate').disabled = !item || !isController() || (mode() === 'bili' && !state.bridgeStatus && !state.native?.connected);
   $('rate').value = String(item?.play.rate || 1);
-  const seekLimit = max || (item && mode() === 'bili' ? Math.max(900, Math.ceil(position / 60 + 1) * 60) : 1);
-  seek.disabled = !item || !isController() || (mode() === 'film' && !max);
+  const seekLimit = max || 1;
+  seek.disabled = !max || !isController();
+  seek.title = item && !max ? '等播放器读到实际片长后可拖动' : '影片进度';
   if (!state.previewSeeking) {
     seek.max = String(seekLimit);
-    seek.value = String(position);
+    seek.value = String(max ? position : 0);
   }
   seek.style.setProperty('--progress', Number(seek.value) / seekLimit * 100 + '%');
   const value = state.previewSeeking ? Number(seek.value) : position;
-  const label = time(value) + ' / ' + (max ? time(max) : item ? '—' : '0:00');
+  const total = max ? time(Math.ceil(max)) : item ? '—' : '0:00';
+  const label = time(value) + ' / ' + total;
   if ($('time-label').dataset.time !== label) {
     $('time-label').dataset.time = label;
-    $('time-label').replaceChildren(time(value) + ' ', node('span', '', '/'), ' ' + (max ? time(max) : item ? '—' : '0:00'));
+    $('time-label').replaceChildren(time(value) + ' ', node('span', '', '/'), ' ' + total);
   }
   const title = item?.play.playing ? '暂停' : '播放';
   $('toggle-play').title = title;
@@ -715,7 +835,7 @@ function attemptSync(force = false) {
 function renderMediaStatus() {
   const item = active();
   const status = $('media-status');
-  const signature = JSON.stringify([item?.id, state.room?.controller, state.local?.id, Boolean(state.bridgeStatus), state.bridgeStatus?.blocked, state.statusNote]);
+  const signature = JSON.stringify([item?.id, state.room?.controller, state.local?.id, Boolean(state.bridgeStatus), state.bridgeStatus?.blocked, state.statusNote, state.native?.connected]);
   if (signature === state.mediaStatusKey) return;
   state.mediaStatusKey = signature;
   if (!item) { status.hidden = true; return; }
@@ -729,6 +849,15 @@ function renderMediaStatus() {
     follow.onclick = () => attemptSync(true);
     pieces.push(follow);
   } else {
+    if (state.native?.connected) {
+      pieces.push(node('span', '', '· 已连接 B 站原网页，保留此标签页即可'));
+      status.replaceChildren(...pieces);
+      return;
+    }
+    const launch = node('button', 'button primary compact', '去 B 站同步看 ↗');
+    launch.id = 'native-open';
+    launch.onclick = openNative;
+    pieces.unshift(launch, node('span', '', '需新版同幕扩展 · 沿用你的 B 站登录状态'));
     pieces.push(node('span', '', state.bridgeStatus ? '· 播放器已连接' : '· 网页模式按起播位置跟进'));
     const follow = node('button', 'link-button', '跟上进度');
     follow.type = 'button';
@@ -744,6 +873,8 @@ function renderMediaStatus() {
   status.replaceChildren(...pieces);
 }
 
+$('native-back').onclick = () => stopNative();
+$('native-focus').onclick = openNative;
 $('toggle-play').onclick = () => {
   const item = active();
   if (!item) return;
@@ -839,6 +970,7 @@ video.addEventListener('error', () => {
 });
 
 setInterval(() => {
+  if (state.native?.win.closed) stopNative();
   const item = active();
   const now = Date.now();
   if (item && mode() === 'film' && item.play.playing && state.stalledAt && now - state.stalledAt > 8000 && now - state.lastRepair > 12000) {

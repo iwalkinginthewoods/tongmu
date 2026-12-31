@@ -376,7 +376,7 @@ const server = createServer(async (req, res) => {
       sessionLimit.set(address, (sessionLimit.get(address) || 0) + 1);
       return json(res, 201, { room: snapshot(room), me: member.id });
     }
-    const route = /^\/api\/rooms\/([\w-]{12})(?:\/(join|events|action|upload|media)(?:\/([\w-]{12}))?)?$/.exec(url.pathname);
+    const route = /^\/api\/rooms\/([\w-]{12})(?:\/(join|events|presence|action|upload|media)(?:\/([\w-]{12}))?)?$/.exec(url.pathname);
     if (!route) fail(404, '页面不存在。');
     const [, roomId, endpoint, filmId] = route;
     const room = rooms.get(roomId);
@@ -396,6 +396,12 @@ const server = createServer(async (req, res) => {
       if (streams.size >= 5) fail(429, '你打开了太多放映室标签页。');
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', 'X-Accel-Buffering': 'no' });
       streams.add(res);
+      // Each tab owns a separate lease. Older clients keep their original SSE behavior.
+      if (url.searchParams.has('presence')) {
+        res.lease = id();
+        res.aliveAt = Date.now();
+        res.write('event: pulse\ndata: ' + res.lease + '\n\n');
+      }
       res.on('close', () => {
         streams.delete(res);
         if (!streams.size) room.connections.delete(member.id);
@@ -405,6 +411,15 @@ const server = createServer(async (req, res) => {
       room.lastActive = Date.now();
       broadcast(room);
       return;
+    }
+    if (req.method === 'POST' && endpoint === 'presence') {
+      const { lease, leave } = await readJson(req);
+      const stream = [...(room.connections.get(member.id) || [])].find(s => s.lease && s.lease === lease);
+      if (stream) {
+        if (leave === true) stream.end();
+        else stream.aliveAt = Date.now();
+      }
+      return json(res, 200, { ok: Boolean(stream) });
     }
     if (req.method === 'POST' && endpoint === 'action') {
       await action(room, member, await readJson(req));
@@ -442,7 +457,9 @@ setInterval(() => {
     try {
       if (room.connections.size) {
         room.lastActive = Date.now();
-        for (const streams of room.connections.values()) for (const stream of streams) stream.write(': heartbeat\n\n');
+        for (const streams of room.connections.values()) for (const stream of streams) {
+          if (!stream.lease) stream.write(': heartbeat\n\n');
+        }
         save(room);
       } else if (Date.now() - room.lastActive > retention && !uploads.has(room.id)) {
         rmSync(directory(room), { recursive: true, force: true });
@@ -451,6 +468,17 @@ setInterval(() => {
     } catch (error) { console.error(error); }
   }
 }, 20000).unref();
+
+// Network loss can leave a reverse proxy holding a half-open SSE connection.
+setInterval(() => {
+  for (const room of rooms.values()) for (const streams of room.connections.values()) {
+    for (const stream of streams) {
+      if (!stream.lease || stream.writableEnded) continue;
+      if (Date.now() - stream.aliveAt > 32000) stream.destroy();
+      else stream.write('event: pulse\ndata: ' + stream.lease + '\n\n');
+    }
+  }
+}, 8000).unref();
 
 setInterval(() => sessionLimit.clear(), 60_000).unref();
 server.requestTimeout = 3 * 60 * 60 * 1000;

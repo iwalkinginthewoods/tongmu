@@ -18,6 +18,7 @@
       </a>
       <div class="header-actions">
         <span class="connection" id="connection"><i></i>放映室</span>
+        <button class="link-button" id="leave" hidden>离开房间</button>
         <button class="button primary" id="invite"><span data-icon="plus"></span><span id="invite-label">创建房间</span></button>
       </div>
     </div>
@@ -50,6 +51,15 @@
             </div>
             <video id="video" playsinline preload="metadata" disablepictureinpicture hidden></video>
             <div id="bili-frame" hidden></div>
+            <div id="native-cover" class="screen-empty" hidden>
+              <span class="screen-icon" data-icon="tv"></span>
+              <h2>正在 B 站同步观看</h2>
+              <p>保留这个房间页。在 B 站选择画质，用浮窗聊天和点播。</p>
+              <div class="empty-actions">
+                <button class="button primary" id="native-focus">回到 B 站 ↗</button>
+                <button class="button quiet" id="native-back">切回内嵌播放</button>
+              </div>
+            </div>
             <div id="bullets" class="bullets" aria-hidden="true"></div>
             <button id="catch-up" class="button primary catch-up" hidden><span data-icon="play"></span><span id="catch-up-label">同步播放</span></button>
           </div>
@@ -97,7 +107,7 @@
       <aside class="sidebar card" aria-label="聊天和成员">
         <div class="side-tabs">
           <button class="side-tab active" id="chat-tab" aria-pressed="true"><span data-icon="chat"></span>聊天室</button>
-          <button class="side-tab" id="members-tab" aria-pressed="false"><span data-icon="users"></span>成员 <span class="count" id="member-count">0</span></button>
+          <button class="side-tab" id="members-tab" aria-pressed="false"><span data-icon="users"></span>在线成员 <span class="count" id="member-count">0</span></button>
         </div>
         <div class="chat-panel" id="chat-panel">
           <div class="messages" id="messages" role="log" aria-label="房间消息">
